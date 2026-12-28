@@ -1,15 +1,22 @@
 // ══════════════════════════════════════════════════════════════
 // §CONSTANTS
 // Worker: bosta-webhook-status-receiver-worker — EcomModa
-// skills: ecommoda-worker-builder v3.7.1 · bosta-api-helper v6.0.0 ·
-//         ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 · ecommoda-tool-migration-playbook — 27-12-2026
+// skills: ecommoda-worker-builder v4.6.1 · bosta-api-helper v6.0.0 ·
+//         ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 · ecommoda-tool-migration-playbook — 28-12-2026
+//
+// v1.16.0 (28-12-2026) — مطابقة worker-builder v4.6.1. ⚠️ POST /webhook (التحقق بالهيدر المخصص)
+//   ومنطق المطابقة/الكتابة والـ cron ما اتلمسوش. حارس WORKER_SECRET الغايب **بعد** فرع الويبهوك
+//   وقبل فحص الـ Bearer · ثابت واحد SHOPIFY_API_VERSION لـ shopifyGQL وdiag · diag زاد سطري
+//   «تطبيق شوبيفاي (Custom App)» و«شوبيفاي API version» + throttleStatus/actualQueryCost ·
+//   orderByClause بـ hasOwnProperty وكاسر تعادل `id` (الافتراضي نفس الترتيب) · check-log-values v3.2.
 //
 // 🔴 STOP — قبل أول push للإنتاج: 'bosta_webhook_status' وقيم type
 //    السبعة تحت لازم تتسجّل في ecommoda-constants §7 (Rule 7). راجع
 //    CLAUDE.md → "🔴 معلّقة" لتفاصيل الحالة الحالية.
 // ══════════════════════════════════════════════════════════════
 const TOOL_NAME     = 'bosta_webhook_status';
-const WORKER_VERSION = '1.15.0';
+const WORKER_VERSION = '1.16.0';
+const SHOPIFY_API_VERSION = '2026-10';   // ← مصدر واحد: shopifyGQL و diagShopifyApp (Step 5A ⑨)
 
 // STATE_MAP — نفس أكواد bosta-api-helper Step 3، بيتستخدم fallback بس لو
 // description غايب من payload الويبهوك (الحالة الطبيعية إنه موجود دايمًا).
@@ -271,10 +278,13 @@ const LOG_SORT_COLUMNS = {
 };
 
 function orderByClause(sortBy, sortDir) {
-  const col = LOG_SORT_COLUMNS[String(sortBy || '')] || 'timestamp';
+  const key = String(sortBy || '');
+  // hasOwnProperty مش الفهرسة المباشرة: `sortBy=constructor` كان بيلزق دالة من الـ prototype في الـ SQL
+  const col = Object.prototype.hasOwnProperty.call(LOG_SORT_COLUMNS, key) ? LOG_SORT_COLUMNS[key] : 'timestamp';
   const dir = String(sortDir || '').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-  return col === 'timestamp' ? ` ORDER BY timestamp ${dir}`
-                             : ` ORDER BY ${col} ${dir}, timestamp DESC`;
+  // 🔴 كاسر تعادل `id` (v1.16.0) — الافتراضي = timestamp DESC, id DESC (نفس الترتيب)
+  return col === 'timestamp' ? ` ORDER BY timestamp ${dir}, id ${dir}`
+                             : ` ORDER BY ${col} ${dir}, timestamp DESC, id DESC`;
 }
 
 async function getLogsCount(db, filters = {}) {
@@ -350,7 +360,7 @@ async function shopifyGQL(env, token, query, variables = {}, opName = 'shopify',
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let resp, text;
     try {
-      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-10/graphql.json`, {
+      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
         body:    JSON.stringify({ query, variables }),
@@ -397,6 +407,37 @@ async function shopifyGQL(env, token, query, variables = {}, opName = 'shopify',
   }
   throw lastErr || new Error(`${opName}: فشل غير معروف`);
 }
+
+// ─── §DIAG::shopifyApp — سطرين إلزاميين في `?action=diag` (worker-builder Step 5A ⑨) ───
+// ① أنهي Custom App الـ Worker واخد منه صلاحياته ② الإصدار المطلوب ↔ اللي شوبيفاي نفّذت بيه فعلًا.
+// منسوخة من templates/worker-skeleton.js كما هي. مستقلة بنداءها، ومابترميش — الفشل سطر أحمر لوحده.
+async function diagShopifyApp(env, token, apiVersion) {
+  const A = 'تطبيق شوبيفاي (Custom App)', V = 'شوبيفاي API version';
+  try {
+    const resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/${apiVersion}/graphql.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
+      body: JSON.stringify({ query: '{ currentAppInstallation { app { title apiKey } } }' }),
+    });
+    const served = resp.headers.get('X-Shopify-API-Version');
+    const version = {
+      ok: served === apiVersion, label: V,
+      detail: served
+        ? `المطلوب ${apiVersion} · الفعلي ${served}` + (served === apiVersion ? '' : ' — الأداة شغّالة على إصدار غير المكتوب في الكود')
+        : `المطلوب ${apiVersion} · شوبيفاي ما رجّعتش الهيدر X-Shopify-API-Version`,
+    };
+    const data = await resp.json().catch(() => null);
+    const app = data?.data?.currentAppInstallation?.app;
+    const why = data?.errors?.map?.(e => e.message).join(' | ') || `HTTP ${resp.status}`;
+    return [
+      { ok: !!app?.title, label: A, detail: app?.title ? `${app.title} · Client ID ${app.apiKey}` : `تعذّر — ${why}` },
+      version,
+    ];
+  } catch (e) {
+    return [{ ok: false, label: A, detail: e.message }, { ok: false, label: V, detail: `المطلوب ${apiVersion} · ${e.message}` }];
+  }
+}
+
 
 // 🔴 metafields على Order نوعها MetafieldConnection — مش بتقبل identifiers
 //    ومش بترجع { key value } مباشرة (ده اللي كان بيفشّل كل حدث من غير استثناء
@@ -910,6 +951,10 @@ export default {
     }
 
     // 3. WORKER_SECRET gate — كل حاجة تانية (الشاشة + endpoints التشغيل)
+    //    حارس السر الغايب (worker-builder Step 8) — بعد فرع الويبهوك عن قصد (الويبهوك
+    //    بيتحقق بالهيدر المخصص ومالوش علاقة بـ WORKER_SECRET)، وقبل الـ Bearer بالظبط.
+    if (typeof env.WORKER_SECRET !== 'string' || !env.WORKER_SECRET.trim())
+      return json({ ok: false, error: 'WORKER_SECRET غير مضبوط على الـ Worker', step: 'env' }, 500, request);
     const auth = request.headers.get('Authorization');
     if (!auth || auth !== `Bearer ${env.WORKER_SECRET}`)
       return json({ ok: false, error: 'Unauthorized' }, 401, request);
@@ -1165,9 +1210,18 @@ export default {
           const data  = await shopifyGQL(env, token, `{ currentAppInstallation { accessScopes { handle } } }`, {}, 'accessScopes');
           shopifyOk = data.data?.currentAppInstallation?.accessScopes?.map(s => s.handle) ?? [];
           checks.push({ ok: true, label: 'Shopify OAuth', detail: 'نجح' });
+          // التطبيق والإصدار (Step 5A ⑨) — نفس الثابت اللي shopifyGQL بتستخدمه
+          checks.push(...await diagShopifyApp(env, token, SHOPIFY_API_VERSION));
         } catch (e) {
           checks.push({ ok: false, label: 'Shopify OAuth', detail: 'FAILED: ' + e.message });
         }
+        // ⑮ — معلومة (ℹ️، من غير ok): الرصيد المتبقي وتكلفة آخر نداء، بندين منفصلين
+        checks.push({ label: 'Shopify throttleStatus', detail: _lastThrottle
+          ? `متاح ${_lastThrottle.currentlyAvailable} من ${_lastThrottle.maximumAvailable} · استعادة ${_lastThrottle.restoreRate}/ث`
+          : 'غير متاح — مفيش نداء رجّع extensions.cost' });
+        checks.push({ label: 'Shopify actualQueryCost', detail: _lastQueryCost
+          ? `${_lastQueryCost.op}: الفعلي ${_lastQueryCost.actual ?? '—'} · المطلوب ${_lastQueryCost.requested ?? '—'}`
+          : 'غير متاح — مفيش نداء رجّع extensions.cost' });
 
         return json({
           ok: true, checks, workerVersion: WORKER_VERSION,
