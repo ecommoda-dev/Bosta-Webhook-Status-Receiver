@@ -9,7 +9,7 @@
 **بتعمل إيه:** بتستقبل أحداث الويبهوك من بوسطة (تغيير حالة شحنة)، تسجّلها خام
 في D1، وتكتب آخر حالة في ٤ ميتافيلدات على الأوردر المطابق في شوبيفاي.
 **مين بيستخدمها:** فريق العمليات — شاشة مراقبة للأحداث والاستثناءات.
-**الإصدار:** Worker `v1.15.0` · الواجهة اتنقلت لمركز عمليات الشحن والتحصيل (آخر نسخة مستقلة `v1.18.0`)
+**الإصدار:** Worker `v1.16.0` · الواجهة اتنقلت لمركز عمليات الشحن والتحصيل (آخر نسخة مستقلة `v1.18.0`)
 
 > 🔴 **الريبو ده Worker وبس من 12-10-2026 (قرار أحمد).** الواجهة بقت صفحة جوّه
 > `Delivery-COD-Operations-Center` → `Bosta-Webhook-Status-Receiver.html` (قسم «أدوات أخرى» · هب `v1.35.0`)،
@@ -113,9 +113,9 @@
 | `list_events` | `WORKER_SECRET` | للشاشة — فلتر بـ `order` / `tracking` / `dateFrom` / `dateTo`، بيرجّع `shopify_order_id` (من v1.2.0) لهايبرلينك رقم الأوردر. 🔴 **من v1.10.0 بلا `raw_payload`** (`EVENT_LIST_COLUMNS` — ممنوع `SELECT *`) |
 | `get_event_payload` | `WORKER_SECRET` | (v1.10.0) `?id=` → `raw_payload` لحدث واحد على الطلب (زرار «Raw Payload» في لوحة السجل) — `list_events` مابقاش بيرجّعه |
 | `queue_summary` | `WORKER_SECRET` | (v1.9.0) عدّادات صف الرئيسية في مركز الشحن: `main` (أرقام التتبع تحت التوصيل + توزيع المحاولات `0/1/2+/null`) و`inReturn` — SQL مجمّع، قراءة بحتة. ⚠️ تعريفه مكرّر في `computeTabRows` بالواجهة (ريبو الهب) |
-| `diag` | `WORKER_SECRET` | آخر حدث امتى · عدد آخر ٢٤ ساعة · `duplicate_skipped`/`match_failed` · وجود الأسرار (`!!` بس) · Shopify OAuth |
+| `diag` | `WORKER_SECRET` | آخر حدث امتى · عدد آخر ٢٤ ساعة · `duplicate_skipped`/`match_failed` · وجود الأسرار (`!!` بس) · Shopify OAuth · (v1.16.0) تطبيق شوبيفاي (Custom App) · شوبيفاي API version (المطلوب · الفعلي) · `throttleStatus`/`actualQueryCost` (ℹ️) |
 | `get_config` | `WORKER_SECRET` | `WORKER_VERSION` (الكتابة على شوبيفاي دائمة، مفيش فلاج يتفحص) |
-| `get_logs` / `get_logs_count` / `get_logs_export` | `WORKER_SECRET` | سجل `logs` المشترك (تلقائي من §SHARED) |
+| `get_logs` / `get_logs_count` / `get_logs_export` | `WORKER_SECRET` | سجل `logs` المشترك (تلقائي من §SHARED) — `get_logs` بيقبل `sortBy` (`date`·`time`·`employee`·`orderName`·`machine`·`result`) + `sortDir`؛ من غيرهم أو بقيمة برّه القايمة = `timestamp DESC, id DESC` |
 
 ## D1
 
@@ -379,15 +379,23 @@ v1.1.0 (واجهة) · Worker v1.0.0 — commit 57012a7 (20-09-2026)
 
 | المهارة | الإصدار وقت آخر تعديل |
 |---|---|
-| ecommoda-worker-builder | v3.7.1 |
+| ecommoda-worker-builder | v4.6.1 |
 | bosta-api-helper | v6.0.0 |
 | ecommoda-constants | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) |
 | shopify-graphql-helper | v3.4.0 (بنود ترقية 2026-10 فقط §1B — باقي البنود ماتراجعتش) |
 | ecommoda-html-builder | v8.3.0 |
 | ecommoda-tool-migration-playbook | (بلا رقم إصدار ظاهر وقت القراءة) |
 
-آخر مطابقة: 27-12-2026 · `index.js` v1.15.0 (ترقية Shopify Admin API 2026-01 → 2026-10 بس) · `index.html` v1.18.0
+آخر مطابقة: 28-12-2026 · `index.js` v1.16.0 (`worker-builder` v3.7.1 → v4.6.1 بس) · `index.html` v1.18.0
 🔴 معلّقة: تسجيل `ecommoda-constants` §7 (tool/type) — **بقى متأخّرًا، الأداة بتكتب فعليًا وناجحة دلوقتي** — وتسجيل عضوية `delivery_cod_ops` في `secret-groups.md`.
+
+### 28-12-2026 — مطابقة `ecommoda-worker-builder` v4.6.1 (`index.js` v1.16.0)
+
+- 🟡 حارس `WORKER_SECRET` الغايب (500 `step:'env'`) — **بعد** فرع `POST /webhook` وقبل فحص الـ Bearer، فالويبهوك (التحقق بالهيدر المخصص) سلوكه زي ما هو بالحرف (اتجرّب: من غير `WORKER_SECRET` الهيدر الصح = 200 والغلط/الغايب = 401 قبل وبعد).
+- 🟡 ثابت واحد `SHOPIFY_API_VERSION` (`2026-10`) لـ `shopifyGQL` و`diag` · `diag` زاد سطري «تطبيق شوبيفاي (Custom App)» و«شوبيفاي API version» (`diagShopifyApp`) + `throttleStatus`/`actualQueryCost` كمعلومة (من غير `ok` — `diagRows` في الهب بيعرضها ℹ️).
+- 🔴 `orderByClause`: `hasOwnProperty` على القايمة البيضاء (`sortBy=constructor` كان بيلزق دالة في الـ SQL → 500) + كاسر تعادل `id` (الافتراضي `timestamp DESC, id DESC` — نفس الترتيب).
+- ⚪ `check-log-values.mjs` → v3.2 (٧ مسجّلة · ٧ مستخدمة · exit 0). `getAccessToken` بـ `OAUTH_MAX_ATTEMPTS` و`extensions.cost` كانوا موجودين قبل كده. بنود v4.0.0 الـ 🔴 مالهاش أثر هنا (مفيش ميوتيشن من الـ١٥ ولا `barcode` ولا gate شحن).
+- الـ cron (`scheduled`) ومنطق المطابقة/الكتابة ما اتلمسوش.
 
 ### 27-12-2026 — ترقية Shopify Admin API 2026-01 → 2026-10 (`index.js` v1.15.0)
 
@@ -753,6 +761,8 @@ v1.1.0 (واجهة) · Worker v1.0.0 — commit 57012a7 (20-09-2026)
   + `extra._unregistered = true` + UPSERT في `log_value_alerts` (الجدول
   المشترك، **مش** اتعمل هنا).
 
-آخر تحديث: 27-12-2026
+آخر تحديث: 28-12-2026 — مطابقة `ecommoda-worker-builder` v4.6.1 (Worker v1.16.0): حارس `WORKER_SECRET` بعد فرع الويبهوك + سطري التطبيق والإصدار والتكلفة في `diag` + كاسر تعادل ترتيب السجل
+
+آخر تحديث قبله: 27-12-2026
 
 </div>
