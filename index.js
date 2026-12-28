@@ -2,14 +2,14 @@
 // §CONSTANTS
 // Worker: bosta-webhook-status-receiver-worker — EcomModa
 // skills: ecommoda-worker-builder v3.7.1 · bosta-api-helper v6.0.0 ·
-//         ecommoda-constants v3.1.0 · ecommoda-tool-migration-playbook
+//         ecommoda-constants v6.5.0 · shopify-graphql-helper v3.4.0 · ecommoda-tool-migration-playbook — 27-12-2026
 //
 // 🔴 STOP — قبل أول push للإنتاج: 'bosta_webhook_status' وقيم type
 //    السبعة تحت لازم تتسجّل في ecommoda-constants §7 (Rule 7). راجع
 //    CLAUDE.md → "🔴 معلّقة" لتفاصيل الحالة الحالية.
 // ══════════════════════════════════════════════════════════════
 const TOOL_NAME     = 'bosta_webhook_status';
-const WORKER_VERSION = '1.14.0';
+const WORKER_VERSION = '1.15.0';
 
 // STATE_MAP — نفس أكواد bosta-api-helper Step 3، بيتستخدم fallback بس لو
 // description غايب من payload الويبهوك (الحالة الطبيعية إنه موجود دايمًا).
@@ -350,7 +350,7 @@ async function shopifyGQL(env, token, query, variables = {}, opName = 'shopify',
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let resp, text;
     try {
-      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-01/graphql.json`, {
+      resp = await fetch(`https://${env.SHOP_DOMAIN}/admin/api/2026-10/graphql.json`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
         body:    JSON.stringify({ query, variables }),
