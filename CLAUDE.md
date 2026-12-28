@@ -383,7 +383,7 @@ v1.1.0 (واجهة) · Worker v1.0.0 — commit 57012a7 (20-09-2026)
 | bosta-api-helper | v6.0.0 |
 | ecommoda-constants | v6.5.0 (§1 API Version فقط — باقي البنود ماتراجعتش) |
 | shopify-graphql-helper | v3.4.0 (بنود ترقية 2026-10 فقط §1B — باقي البنود ماتراجعتش) |
-| ecommoda-html-builder | v8.3.0 |
+| ecommoda-html-builder | v10.7.0 (الواجهة `Bosta-Webhook-Status-Receiver.html` في هب الشحن — 28-12-2026: الجداول على `EcoTable`) |
 | ecommoda-tool-migration-playbook | (بلا رقم إصدار ظاهر وقت القراءة) |
 
 آخر مطابقة: 28-12-2026 · `index.js` v1.16.0 (`worker-builder` v3.7.1 → v4.6.1 بس) · `index.html` v1.18.0
