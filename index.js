@@ -15,7 +15,7 @@
 //    CLAUDE.md → "🔴 معلّقة" لتفاصيل الحالة الحالية.
 // ══════════════════════════════════════════════════════════════
 const TOOL_NAME     = 'bosta_webhook_status';
-const WORKER_VERSION = '1.16.0';
+const WORKER_VERSION = '1.17.0';
 const SHOPIFY_API_VERSION = '2026-10';   // ← مصدر واحد: shopifyGQL و diagShopifyApp (Step 5A ⑨)
 
 // STATE_MAP — نفس أكواد bosta-api-helper Step 3، بيتستخدم fallback بس لو
@@ -499,6 +499,34 @@ const EVENT_LIST_COLUMNS = 'id, bosta_id, state, bosta_timestamp, tracking_numbe
 // نص ثابت لملاحظة فشل تخزين الحدث — diag بيعدّ بيه (§5)، فممنوع يتغيّر في مكان واحد بس.
 const STORE_FAIL_NOTE = 'فشل تسجيل الحدث الخام في D1';
 
+// ─── §DIAG::storeFailureDetails — تفاصيل الأحداث اللي فشل تخزينها (v1.17.0) ───
+// الحدث الضايع مالوش صف في bosta_webhook_events، فالأوردر ورقم التتبع بييجوا من سطر
+// الفشل نفسه (من v1.17.0) أو من أي حدث تاني بنفس bosta_id (الأسطر الأقدم).
+// `laterEvent` = أحدث حدث اتخزّن لنفس الشحنة بعد وقت الفشل (null = مفيش).
+async function storeFailureDetails(db, since) {
+  const { results } = await db.prepare(
+    'SELECT timestamp, order_name, extra FROM logs WHERE tool = ? AND timestamp >= ? AND notes LIKE ? ORDER BY timestamp DESC LIMIT 10'
+  ).bind(TOOL_NAME, since, STORE_FAIL_NOTE + '%').all();
+  return Promise.all((results ?? []).map(async (row) => {
+    let extra = {};
+    try { extra = JSON.parse(row.extra) || {}; } catch { /* سطر قديم بلا extra */ }
+    const latest = extra.bostaId ? await db.prepare(
+      'SELECT business_reference, tracking_number, shopify_order_id, state, description, received_at FROM bosta_webhook_events WHERE bosta_id = ? ORDER BY bosta_timestamp DESC, id DESC LIMIT 1'
+    ).bind(extra.bostaId).first() : null;
+    return {
+      failedAt:          row.timestamp,
+      businessReference: row.order_name || latest?.business_reference || null,
+      trackingNumber:    extra.trackingNumber || latest?.tracking_number || null,
+      shopifyOrderId:    latest?.shopify_order_id ?? null,
+      state:             extra.state ?? null,
+      description:       extra.description ?? null,
+      laterEvent: latest && latest.received_at > row.timestamp
+        ? { state: latest.state, description: latest.description, receivedAt: latest.received_at }
+        : null,
+    };
+  }));
+}
+
 // ─── §WEBHOOK::claimBostaEvent — الادّعاء الذرّي على التكرار (idempotency) ───
 // UNIQUE(bosta_id, state, bosta_timestamp) هو الحارس — بوسطة بتبعت نفس الحدث
 // أكتر من مرة حتى مع رد 200 (bosta-api-helper Step 8a، مقيس 19-09-2026).
@@ -882,8 +910,9 @@ async function handleWebhook(request, env, ctx) {
   } catch (e) {
     await writeLog(env.DB, {
       tool: TOOL_NAME, type: 'status_event',
+      orderName: businessReference,
       notes: `${STORE_FAIL_NOTE}: ${e.message}`,
-      extra: { result: 'error', bostaId },
+      extra: { result: 'error', bostaId, state, trackingNumber, description: normalized.description },
     }).catch(() => {});
     return json({ ok: true }, 200);
   }
@@ -1193,6 +1222,12 @@ export default {
           checks.push({ ok: false, label: 'D1 · جدول bosta_webhook_events', detail: 'FAILED: ' + e.message + ' — أي حدث جاي من بوسطة بيضيع' });
         }
 
+        let storeFailures = [];
+        if (storeFailed24h > 0 && eventsTableOk) {
+          try { storeFailures = await storeFailureDetails(env.DB, since); }
+          catch (e) { console.error('storeFailureDetails', e); }   // العدّاد فوق بيفضل ظاهر
+        }
+
         // §5 — حالتان حمراوان كانوا بيعدّوا من غير ما حد يشوفهم
         checks.push({
           ok: unauthorized24h === 0, label: 'أحداث مرفوضة (401) آخر 24 ساعة',
@@ -1226,7 +1261,7 @@ export default {
         return json({
           ok: true, checks, workerVersion: WORKER_VERSION,
           lastEvent, count24h, dup24h, matchFailed24h, accessScopes: shopifyOk,
-          unauthorized24h, storeFailed24h, eventsTableOk, logsTableOk,
+          unauthorized24h, storeFailed24h, storeFailures, eventsTableOk, logsTableOk,
           silenceThresholdHours: Number(env.SILENCE_THRESHOLD_HOURS) || DEFAULT_SILENCE_THRESHOLD_HOURS,
         }, 200, request);
       }
